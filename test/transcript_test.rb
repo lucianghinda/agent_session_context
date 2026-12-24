@@ -76,6 +76,21 @@ class TranscriptTest < Minitest::Test
     assert_predicate transcript.entries.first.parts, :frozen?
   end
 
+  def test_capture_preserves_optional_tool_result_error_flag
+    result_parts = [true, false, nil].map do |error|
+      build_part(type: :tool_result, text: "result", call_id: "call", error: error)
+    end
+    reader = FakeReader.new([
+                              build_message(role: :user, at: Time.utc(2026, 8, 27, 12, 0), parts: result_parts)
+                            ], [])
+
+    parts = Agent::SessionContext::Transcript.capture(
+      build_session(agent: :codex), reader: reader, now: Time.utc(2026, 8, 27, 12, 5)
+    ).entries.first.parts
+
+    assert_equal [true, false, nil], parts.map(&:error?)
+  end
+
   def test_capture_marks_raw_meta_user_text_parts_as_injected
     transcript = Agent::SessionContext::Transcript.capture(
       build_session(agent: :codex),
@@ -387,7 +402,7 @@ class TranscriptTest < Minitest::Test
     Agent::Sessions::Message.new(role: role, at: at, parts: parts, raw: raw, usage: usage, model: model)
   end
 
-  def build_part(type:, text: nil, name: nil, call_id: nil)
-    Agent::Sessions::Part.new(type: type, text: text, name: name, call_id: call_id)
+  def build_part(type:, text: nil, name: nil, call_id: nil, error: nil)
+    Agent::Sessions::Part.new(type: type, text: text, name: name, call_id: call_id, error: error)
   end
 end

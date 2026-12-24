@@ -47,11 +47,11 @@ class EvidenceCollectorTest < Minitest::Test
     assert_predicate result.tool_activity, :frozen?
 
     assert_equal([
-                   ["Read", { call_id: "call-1", input_keys: ["path"] }],
-                   ["Write", { call_id: "call-2", input_keys: ["path"] }],
-                   ["apply_patch", { call_id: "call-3", input_keys: ["path"] }],
-                   ["shell", { call_id: "call-4" }],
-                   ["mystery", { call_id: "call-5", input_keys: %w[alpha target] }]
+                   ["Read", { call_id: "call-1", outcome: :unanswered, input_keys: ["path"] }],
+                   ["Write", { call_id: "call-2", outcome: :unanswered, input_keys: ["path"] }],
+                   ["apply_patch", { call_id: "call-3", outcome: :unanswered, input_keys: ["path"] }],
+                   ["shell", { call_id: "call-4", outcome: :unanswered }],
+                   ["mystery", { call_id: "call-5", outcome: :unanswered, input_keys: %w[alpha target] }]
                  ], result.tool_activity.map { |item| [item.label, item.attributes] })
     assert(result.tool_activity.all? { |item| item.kind == :tool && item.evidence == :observed })
     assert_predicate result.tool_activity.first.attributes.fetch(:input_keys), :frozen?
@@ -80,6 +80,27 @@ class EvidenceCollectorTest < Minitest::Test
       end.map(&:object_id),
       result.documents.map(&:object_id)
     )
+  end
+
+  def test_call_keeps_each_tool_request_outcome_by_call_id_and_labels_file_action_as_request
+    result = collect([
+                       tool_use_part(name: "Edit", call_id: "failed", input: %({"path":"lib/cart.rb"})),
+                       tool_use_part(name: "Edit", call_id: "retry", input: %({"path":"lib/cart.rb"})),
+                       tool_result_part(call_id: "retry", text: "private success body", error: false),
+                       tool_result_part(call_id: "failed", text: "private failure body", error: true),
+                       tool_use_part(name: "Write", call_id: "missing", input: %({"path":"lib/new.rb"})),
+                       tool_use_part(name: "Read", call_id: "empty", input: %({"path":"lib/empty.rb"})),
+                       tool_result_part(call_id: "empty", text: "", error: nil),
+                       tool_result_part(call_id: "orphan", text: "ignored body", error: true)
+                     ])
+
+    assert_equal(%i[error ok unanswered unknown], result.tool_activity.map do |item|
+      item.attributes.fetch(:outcome)
+    end)
+    assert_equal([2, 2, 1, 2], result.tool_activity.map { |item| item.source_refs.length })
+    cart_file = result.files.find { |item| item.label == "lib/cart.rb" }
+    assert_equal :modified, cart_file.attributes.fetch(:action)
+    assert_equal 2, cart_file.source_refs.length
   end
 
   def test_call_recurses_only_under_path_keys_and_keeps_relative_paths_unresolved
@@ -150,7 +171,8 @@ class EvidenceCollectorTest < Minitest::Test
     )
 
     assert_equal ["(unknown)", "mystery"], result.tool_activity.map(&:label)
-    assert_equal [{ call_id: "call-1" }, { call_id: "call-2" }], result.tool_activity.map(&:attributes)
+    assert_equal [{ call_id: "call-1", outcome: :unanswered }, { call_id: "call-2", outcome: :unanswered }],
+                 result.tool_activity.map(&:attributes)
     assert_equal [], result.files
     assert_equal [], result.documents
   end
@@ -162,9 +184,8 @@ class EvidenceCollectorTest < Minitest::Test
       ]
     )
 
-    assert_equal([["mystery", { call_id: "call-1", input_keys: %w[alpha note] }]], result.tool_activity.map do |item|
-      [item.label, item.attributes]
-    end)
+    expected = [["mystery", { call_id: "call-1", outcome: :unanswered, input_keys: %w[alpha note] }]]
+    assert_equal(expected, result.tool_activity.map { |item| [item.label, item.attributes] })
     assert_equal([["docs/guide.md", :referenced]], result.files.map do |item|
       [item.label, item.attributes.fetch(:action)]
     end)
@@ -180,9 +201,8 @@ class EvidenceCollectorTest < Minitest::Test
       ]
     )
 
-    assert_equal([["Read", { call_id: nil, input_keys: %w[alpha beta path] }]], result.tool_activity.map do |item|
-      [item.label, item.attributes]
-    end)
+    expected = [["Read", { call_id: nil, outcome: :unanswered, input_keys: %w[alpha beta path] }]]
+    assert_equal(expected, result.tool_activity.map { |item| [item.label, item.attributes] })
     assert_equal([["README.md", :read]], result.files.map { |item| [item.label, item.attributes.fetch(:action)] })
     assert_equal([["README.md", :read]], result.documents.map { |item| [item.label, item.attributes.fetch(:action)] })
   end
@@ -376,6 +396,21 @@ class EvidenceCollectorTest < Minitest::Test
       text: input,
       name: name,
       call_id: call_id,
+      injected: false,
+      source_ref: source_ref_for(part_index)
+    )
+  end
+
+  def tool_result_part(call_id:, text:, error:)
+    part_index = next_part_index
+
+    Agent::SessionContext::TranscriptPart.new(
+      index: part_index,
+      type: :tool_result,
+      text: text,
+      name: nil,
+      call_id: call_id,
+      error: error,
       injected: false,
       source_ref: source_ref_for(part_index)
     )

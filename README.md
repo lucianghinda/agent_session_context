@@ -117,7 +117,8 @@ The ending is inferred from the last normalized entry; a session may resume afte
 Codex commentary and reasoning tails are `incomplete`, while a `final_answer` message is
 `answered`. Legacy assistant messages without a phase retain the existing inference.
 
-Codex token accounting is handled by `agent_sessions` 0.4.1 or later and adds no conversation
+`agent_session_context` requires `agent_sessions` 0.5.0 or later within the 0.x series.
+Codex token accounting is handled by `agent_sessions` and adds no conversation
 entries or unknown-record warnings. Human CLI diagnostics appear once on stderr; standalone
 Ruby views and JSON retain their warnings.
 
@@ -148,6 +149,78 @@ Expect summaries to exclude thinking, tool results, injected blocks, and raw rec
 Treat Codex filesystem access as read-only, not hermetic.
 
 ### Ruby API
+
+Open a recording once and explore it locally.
+
+```ruby
+require "agent/session_context"
+
+context = Agent::SessionContext.open(:current)
+context.prompts.last&.text
+context.snapshot.files.map(&:label)
+context.loop.failed_calls
+context.stats.outcomes
+context.handoff.last_prompt_refs
+```
+
+Pass an exact identifier such as `"codex:SESSION_ID"`, a bare ID with `agent: :claude`,
+or an existing `Agent::Sessions::Session` to `open`. Use `context.session` for the
+underlying session. The first inspection captures the recording in memory.
+Use `context = context.refresh` to read new messages from that same session.
+Codex interruptions come from a separate pass during capture, so an active
+recording can change between the message and interruption reads.
+
+Find the prompts followed by tool failures.
+
+```ruby
+context.turns.each do |turn|
+  failures = turn.tool_calls.select(&:failed?)
+  next if failures.empty?
+
+  puts turn.prompt.text
+  failures.each { |call| puts "  #{call.name} at entry #{call.asked_in}" }
+end
+```
+
+Each turn starts at a prompt and ends before the next prompt. Earlier activity
+stays in `context.loop`. A late result stays paired with its original request.
+The interval describes timing and does not establish why a tool ran.
+Turn usage sums recorded response usage once per response ID. It stays nil
+when only session-wide totals are available. Without strictly increasing prompt
+timestamps, interruptions remain available at the session level only.
+
+| `call.outcome` | `answered?` | `succeeded?` | `failed?` |
+|---|---|---|---|
+| `:ok` | true | true | false |
+| `:error` | true | false | true |
+| `:unknown` | true | false | false |
+| `:unanswered` | false | false | false |
+
+Only explicit result flags establish success or failure. A file's `action`
+describes the request. Check `snapshot.tool_activity` for each attempt's
+`attributes[:outcome]`. Even a reported success cannot confirm the final file contents.
+
+`context.stats` reports prompt, message, model entry, tool call and interruption
+counts. Elapsed seconds measure the span between timestamped messages, including
+idle time. `context.interruptions` is nil when the reader lacks structured events.
+An interruption need not be the end of the session.
+
+`context.handoff` includes the last prompt's references, file requests, failed
+and unanswered calls, interruptions, the inferred ending and warnings. Review
+paths and identifiers before sharing. Only `summarize` invokes a model.
+
+```ruby
+context.summarize(using: :codex, timeout: 45).decisions
+
+configured = context.with_summarizer(:codex, timeout: 45)
+configured.summarize.next_actions
+```
+
+`with_summarizer` returns a copy sharing the captured recording. It also accepts
+a callable that takes `prompt:` and `schema:` without a timeout. Use
+`context.snapshot(include_injected: true)` to include injected text for one call.
+
+### Module methods
 
 Resolve and inspect a session:
 
@@ -194,6 +267,9 @@ Return a JSON string matching the provided schema.
 Pass either `summarizer:` or `timeout:`, never both.
 
 ### Supported Public Ruby API
+
+`Agent::SessionContext.open` returns an `Agent::SessionContext::Context`.
+Its public views include `Turn`, `Stats`, `Handoff` and `Interruption` in the same namespace.
 
 `Agent::SessionContext.resolve` and `Agent::SessionContext.current` return `Agent::Sessions::Session`.
 

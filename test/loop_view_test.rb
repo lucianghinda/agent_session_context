@@ -151,6 +151,23 @@ class LoopViewTest < Minitest::Test
     end
   end
 
+  def test_tool_call_outcomes_appear_in_all_loop_renders
+    call = { type: "tool_use", id: "toolu_bad", name: "Bash", input: { command: "private command" } }
+    result = { type: "tool_result", tool_use_id: "toolu_bad", content: "private output", is_error: true }
+
+    with_session([assistant_parts([call]), user_parts([result])]) do |reader|
+      view = view_for(reader)
+      [view.ascii, view.markdown, view.to_h.inspect].each do |rendering|
+        assert_includes rendering, "error"
+        refute_includes rendering, "private command"
+        refute_includes rendering, "private output"
+      end
+      assert_equal :error, view.to_h.dig(:tool_calls, 0, :outcome)
+      assert view.to_h.dig(:tool_calls, 0, :failed)
+      assert_includes view.markdown, "outcome"
+    end
+  end
+
   # Loop#recorded is round_trips.all?(&:recorded), so one assumed group makes
   # the whole session read false — and on Claude, the one format that names its
   # groups, every user and harness turn has no message.id and is assumed by

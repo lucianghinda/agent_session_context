@@ -38,7 +38,7 @@ module Agent
           "session #{@loop.session.uid}",
           "entries: #{@loop.round_trips.size}  (grouping: #{grouping})",
           "model entries: #{model_entry_count}",
-          "tool calls: #{@loop.tool_calls.size}  (#{unanswered_count} unanswered)",
+          "tool calls: #{@loop.tool_calls.size}  (#{failed_count} failed, #{unanswered_count} unanswered)",
           "",
           ascii_header
         ]
@@ -55,7 +55,7 @@ module Agent
         lines = ["# session #{@loop.session.uid}", "",
                  "- entries: #{@loop.round_trips.size} (grouping: #{grouping})",
                  "- model entries: #{model_entry_count}",
-                 "- tool calls: #{@loop.tool_calls.size} (#{unanswered_count} unanswered)",
+                 "- tool calls: #{@loop.tool_calls.size} (#{failed_count} failed, #{unanswered_count} unanswered)",
                  "", "## Entries", ""]
         @loop.round_trips.each { |trip| lines << markdown_round_trip(trip) }
         lines << "" << "## Tool calls" << ""
@@ -112,6 +112,7 @@ module Agent
       end
 
       def unanswered_count = @loop.tool_calls.count { |call| !call.answered? }
+      def failed_count = @loop.tool_calls.count(&:failed?)
 
       def model_entry_count = @loop.speakers.count { |_index, speaker| speaker == :model }
 
@@ -147,8 +148,9 @@ module Agent
 
       def ascii_harness(trip)
         trip.parts.select { |part| part.type == :tool_result }.map do |part|
+          outcome = call_for(part.call_id)&.outcome || :unknown
           lane("#{trip.index} <- tool_result  #{tool_name_for(part.call_id)}  #{size_of(part)} B  " \
-               "(#{part.call_id || "no call id"})", HARNESS_LANE)
+               "(#{part.call_id || "no call id"}; #{outcome})", HARNESS_LANE)
         end
       end
 
@@ -181,8 +183,10 @@ module Agent
       def tool_name_for(call_id)
         return "?" if call_id.nil?
 
-        @loop.tool_calls.find { |call| call.call_id == call_id }&.name || "?"
+        call_for(call_id)&.name || "?"
       end
+
+      def call_for(call_id) = @loop.tool_calls.find { |call| call.call_id == call_id }
 
       # R11: a part's text prints as a label only when it is label-shaped
       # (a record TYPE name); anything else — including a stray sentence a
@@ -224,8 +228,8 @@ module Agent
 
       def markdown_tool_calls_table
         [
-          "| tool | call id | input | result | asked in | answered in |",
-          "|---|---|---|---|---|---|",
+          "| tool | call id | input | result | outcome | asked in | answered in |",
+          "|---|---|---|---|---|---|---|",
           *@loop.tool_calls.map { |call| markdown_tool_call_row(call) }
         ]
       end
@@ -236,7 +240,7 @@ module Agent
         # repeated here because nil-to-string interpolation would
         # otherwise silently print an empty cell instead of saying so.
         result = call.answered? ? "#{call.result_bytes} B" : "no answer recorded"
-        "| #{call.name} | #{call.call_id || "no call id"} | #{call.input_bytes} B | #{result} | " \
+        "| #{call.name} | #{call.call_id || "no call id"} | #{call.input_bytes} B | #{result} | #{call.outcome} | " \
           "#{call.asked_in} | #{call.answered_in || "-"} |"
       end
 
@@ -255,7 +259,7 @@ module Agent
       def tool_call_h(call)
         { name: call.name, call_id: call.call_id, input_bytes: call.input_bytes,
           result_bytes: call.result_bytes, asked_in: call.asked_in, answered_in: call.answered_in,
-          answered: call.answered? }
+          answered: call.answered?, outcome: call.outcome, failed: call.failed?, succeeded: call.succeeded? }
       end
     end
   end

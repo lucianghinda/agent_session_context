@@ -63,6 +63,7 @@ module Agent
 
           Requirements:
           - Use only facts supported by the quoted evidence.
+          - File actions describe requests. Only an ok outcome reports success. Never infer the final file state.
           - Do not invent new facts, new source references, or new categories.
           - Every returned item must cite one or more source_refs copied exactly from the evidence.
           - Omit anything uncertain instead of guessing.

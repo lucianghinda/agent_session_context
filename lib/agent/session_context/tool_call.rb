@@ -14,8 +14,28 @@ module Agent
     #
     # Only sizes are carried, never bodies — transcripts hold credentials
     # and customer data, and this gem has no redaction before milestone 0.5.
-    ToolCall = Data.define(:name, :call_id, :input_bytes, :result_bytes, :asked_in, :answered_in) do
+    ToolCall = Data.define(:name, :call_id, :input_bytes, :result_bytes, :asked_in, :answered_in, :outcome) do
+      def initialize(name:, call_id:, input_bytes:, result_bytes:, asked_in:, answered_in:, outcome: nil)
+        outcome ||= result_bytes.nil? ? :unanswered : :unknown
+        super
+      end
+
       def answered? = !result_bytes.nil?
+      def failed? = outcome == :error
+      def succeeded? = outcome == :ok
+
+      # Keep the original positional pattern shape; outcome is additive and
+      # available through deconstruct_keys / to_h instead.
+      def deconstruct = [name, call_id, input_bytes, result_bytes, asked_in, answered_in]
+
+      def self.outcome_for(result_part)
+        return :unanswered unless result_part
+
+        return :error if result_part.respond_to?(:error?) && result_part.error? == true
+        return :ok if result_part.respond_to?(:error?) && result_part.error? == false
+
+        :unknown
+      end
     end
   end
 end

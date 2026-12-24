@@ -74,16 +74,42 @@ class EvidencePacketTest < Minitest::Test
                    [ref(3, 1).to_s, { "kind" => "message", "role" => "system", "text" => "System guidance" }],
                    [ref(2, 1).to_s,
                     { "kind" => "observed", "classifications" => %w[document file], "label" => "README.md",
-                      "action" => "read" }],
+                      "request_action" => "read" }],
                    [ref(2, 1).to_s,
                     { "kind" => "observed", "classifications" => %w[document file], "label" => "docs/guide.md",
-                      "action" => "read" }]
+                      "request_action" => "read" }]
                  ], lines.map { |line| decode_line(line) })
 
     refute_match(/private chain of thought/, result.chunks.first)
     refute_match(/README contents/, result.chunks.first)
     refute_match(/SECRET=1/, result.chunks.first)
     refute_match(/binary/, result.chunks.first)
+  end
+
+  def test_call_serializes_tool_outcomes_and_both_refs_without_result_bodies
+    request_ref = ref(2, 1)
+    result_ref = ref(3, 1)
+    activity = Agent::SessionContext::Item.new(
+      kind: :tool,
+      label: "Edit",
+      evidence: :observed,
+      source_refs: [request_ref, result_ref],
+      attributes: { call_id: "call-2-1", outcome: :error }
+    )
+
+    result = packet.call(
+      transcript: transcript_with_parts(role: :assistant, parts: [
+                                          tool_use_part(name: "Edit", input: %({"path":"private.rb"})),
+                                          plain_part(type: :tool_result, text: "PRIVATE RESULT BODY", entry_index: 2,
+                                                     part_index: 2)
+                                        ]),
+      observed: observed_result(tool_activity: [activity])
+    )
+
+    assert_includes result.source_refs, request_ref
+    assert_includes result.source_refs, result_ref
+    assert_match(/"outcome":"error"/, result.chunks.join("\n"))
+    refute_includes result.chunks.join("\n"), "PRIVATE RESULT BODY"
   end
 
   def test_call_keeps_fitting_lines_whole_at_exact_chunk_boundary
@@ -196,9 +222,9 @@ class EvidencePacketTest < Minitest::Test
     assert_equal 2, observed_lines.length
     assert_equal([
                    { "kind" => "observed", "classifications" => %w[document file], "label" => "README.md",
-                     "action" => "read" },
+                     "request_action" => "read" },
                    { "kind" => "observed", "classifications" => %w[document file], "label" => "README.md",
-                     "action" => "read" }
+                     "request_action" => "read" }
                  ], observed_lines.map { |line| JSON.parse(split_line(line).last) })
   end
 

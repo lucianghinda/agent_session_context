@@ -473,7 +473,7 @@ class BuilderTest < Minitest::Test
 
   def test_session_context_singleton_public_api_is_exact_for_this_gem
     assert_equal(
-      %i[current loop prompts resolve show summarize],
+      %i[current loop open prompts resolve show summarize],
       Agent::SessionContext.singleton_class.public_instance_methods(false).sort
     )
   end
