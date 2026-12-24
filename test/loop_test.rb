@@ -22,9 +22,63 @@ class LoopTest < Minitest::Test
       assert_equal "Read", tool_call.name
       assert_equal "toolu_1", tool_call.call_id
       assert tool_call.answered?
+      assert_equal :unknown, tool_call.outcome
+      refute tool_call.failed?
+      refute tool_call.succeeded?
       assert_equal "file contents".bytesize, tool_call.result_bytes
       assert_operator tool_call.answered_in, :>, tool_call.asked_in
     end
+  end
+
+  def test_explicit_error_and_success_flags_determine_outcome
+    call = { type: "tool_use", id: "toolu_error", name: "Read", input: {} }
+    error = { type: "tool_result", tool_use_id: "toolu_error", content: "failed", is_error: true }
+    success_call = { type: "tool_use", id: "toolu_ok", name: "Write", input: {} }
+    success = { type: "tool_result", tool_use_id: "toolu_ok", content: "done", is_error: false }
+
+    with_session([assistant_parts([call, success_call]), user_parts([error, success])]) do |reader|
+      calls = Agent::SessionContext::Loop.for(reader).tool_calls
+      assert_equal %i[error ok], calls.map(&:outcome)
+      assert_equal [true, false], calls.map(&:failed?)
+      assert_equal [false, true], calls.map(&:succeeded?)
+    end
+  end
+
+  def test_tool_call_outcomes_distinguish_ok_error_unknown_and_unanswered
+    call = lambda do |outcome|
+      Agent::SessionContext::ToolCall.new(name: "Read", call_id: "id", input_bytes: 0,
+                                          result_bytes: outcome == :unanswered ? nil : 0, asked_in: 1,
+                                          answered_in: outcome == :unanswered ? nil : 2, outcome: outcome)
+    end
+
+    assert call.call(:ok).succeeded?
+    refute call.call(:ok).failed?
+    assert call.call(:error).failed?
+    refute call.call(:error).succeeded?
+    refute call.call(:unknown).failed?
+    refute call.call(:unknown).succeeded?
+    refute call.call(:unanswered).answered?
+    refute call.call(:unanswered).failed?
+  end
+
+  def test_the_existing_tool_call_constructor_still_defaults_to_unknown_outcome
+    tool_call = Agent::SessionContext::ToolCall.new(name: "Read", call_id: "id", input_bytes: 0,
+                                                    result_bytes: 0, asked_in: 1, answered_in: 2)
+
+    assert_equal :unknown, tool_call.outcome
+    assert_equal({ name: "Read", call_id: "id", input_bytes: 0, result_bytes: 0,
+                   asked_in: 1, answered_in: 2, outcome: :unknown }, tool_call.to_h)
+  end
+
+  def test_tool_call_keeps_its_positional_constructor
+    tool_call = Agent::SessionContext::ToolCall.new("Read", "id", 0, 0, 1, 2)
+
+    assert_equal :unknown, tool_call.outcome
+    assert_equal "Read", tool_call.name
+    assert_equal ["Read", "id", 0, 0, 1, 2], tool_call.deconstruct
+    assert_equal :unknown, tool_call.deconstruct_keys([:outcome]).fetch(:outcome)
+    assert_equal tool_call, Agent::SessionContext::ToolCall.new(name: "Read", call_id: "id", input_bytes: 0,
+                                                                result_bytes: 0, asked_in: 1, answered_in: 2)
   end
 
   # A call nothing answered must report NO result, never a 0-byte one — 0 would
@@ -39,7 +93,19 @@ class LoopTest < Minitest::Test
       refute tool_call.answered?
       assert_nil tool_call.result_bytes
       assert_nil tool_call.answered_in
+      assert_equal :unanswered, tool_call.outcome
     end
+  end
+
+  def test_loop_exposes_failed_and_unanswered_calls
+    error_call = Agent::SessionContext::ToolCall.new(name: "Read", call_id: "error", input_bytes: 0,
+                                                     result_bytes: 0, asked_in: 1, answered_in: 2, outcome: :error)
+    unanswered_call = Agent::SessionContext::ToolCall.new("Bash", "pending", 0, nil, 3, nil)
+    loop = Agent::SessionContext::Loop.new(session: nil, round_trips: [], tool_calls: [error_call, unanswered_call],
+                                           speakers: {}, ending: :empty, recorded: false, warnings: [])
+
+    assert_equal [error_call], loop.failed_calls
+    assert_equal [unanswered_call], loop.unanswered_calls
   end
 
   def test_a_result_answering_no_call_is_reported_and_rendered_nowhere

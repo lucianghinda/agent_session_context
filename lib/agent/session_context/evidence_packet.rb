@@ -81,10 +81,11 @@ module Agent
         carried_refs = []
         seen_refs = {}
         lines = []
+        outcomes = observed.tool_activity.to_h { |item| [item.source_refs.first, item.attributes[:outcome]] }
 
         transcript.entries.each do |entry|
           entry.parts.each do |part|
-            line = serialize_transcript_part(entry.role, part, warnings)
+            line = serialize_transcript_part(entry.role, part, warnings, outcomes)
             next unless line
 
             remember_ref(seen_refs, carried_refs, part.source_ref)
@@ -92,7 +93,7 @@ module Agent
           end
         end
 
-        observed_lines(observed).each do |source_ref, payload|
+        observed_lines(observed, outcomes).each do |source_ref, payload|
           line = bounded_serialized_line(source_ref, payload, TRUNCATABLE_KEYS.fetch(:observed), warnings)
           remember_ref(seen_refs, carried_refs, source_ref)
           lines << line
@@ -107,7 +108,7 @@ module Agent
 
       private
 
-      def serialize_transcript_part(role, part, warnings)
+      def serialize_transcript_part(role, part, warnings, outcomes)
         return if part.injected
 
         case part.type
@@ -131,35 +132,45 @@ module Agent
               "kind" => "tool_use",
               "role" => role.to_s,
               "name" => part.name || "(unknown)",
-              "input" => part.text.to_s
-            },
+              "input" => part.text.to_s,
+              "outcome" => outcomes[part.source_ref]
+            }.compact,
             TRUNCATABLE_KEYS.fetch(:tool_use),
             warnings
           )
         end
       end
 
-      def observed_lines(observed)
+      def observed_lines(observed, outcomes)
         lines = []
 
         observed.files.each do |item|
           classifications = ["file"]
           classifications.unshift("document") if EvidenceCollector.document_item?(item)
           item.source_refs.each do |source_ref|
-            lines << [source_ref, observed_payload(item, classifications)]
+            lines << [source_ref, observed_payload(item, classifications, outcomes[source_ref])]
           end
+        end
+
+        observed.tool_activity.each do |item|
+          request, result = item.source_refs
+          next unless result
+
+          lines << [result, { "kind" => "tool_outcome", "request" => validated_source_ref_text(request),
+                              "outcome" => outcomes[request] }]
         end
 
         lines
       end
 
-      def observed_payload(item, classifications)
+      def observed_payload(item, classifications, outcome)
         {
           "kind" => "observed",
           "classifications" => classifications.freeze,
           "label" => item.label,
-          "action" => item.attributes.fetch(:action).to_s
-        }
+          "request_action" => item.attributes.fetch(:action).to_s,
+          "outcome" => outcome
+        }.compact
       end
 
       def serialize_line(source_ref, payload)

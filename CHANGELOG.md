@@ -1,6 +1,11 @@
 ## [Unreleased]
 
-- Require `agent_sessions` 0.4.1 or later for Codex token-accounting compatibility.
+- Explore one recording with `Agent::SessionContext.open`, prompt-led turns,
+  statistics, interruption history, a local handoff and reusable summarizer settings.
+- Distinguish tool errors, reported successes, unknown status and unanswered calls.
+  `ToolCall#to_h` and equality now include `outcome`. Tool activity can reference
+  both the request and its result.
+- Raise the minimum `agent_sessions` version to 0.5.0.
 - Describe loop counts as entries and model entries, and replace per-record exit claims
   with observed tool-request labels. JSON field names and grouping flags are unchanged.
 - Show an explicit label for Codex reasoning without a readable summary and infer

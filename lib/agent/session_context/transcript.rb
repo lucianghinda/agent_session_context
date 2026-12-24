@@ -2,8 +2,8 @@
 
 module Agent
   module SessionContext
-    TranscriptPart = Data.define(:index, :type, :text, :name, :call_id, :injected, :source_ref) do
-      def initialize(index:, type:, injected:, source_ref:, text: nil, name: nil, call_id: nil)
+    TranscriptPart = Data.define(:index, :type, :text, :name, :call_id, :injected, :source_ref, :error) do
+      def initialize(index:, type:, injected:, source_ref:, text: nil, name: nil, call_id: nil, error: nil)
         super(
           index: normalize_positive_index(index, :index),
           type: normalize_symbol(type, :type),
@@ -11,9 +11,12 @@ module Agent
           name: normalize_optional_string(name, :name),
           call_id: normalize_optional_string(call_id, :call_id),
           injected: normalize_boolean(injected),
-          source_ref: normalize_source_ref(source_ref)
+          source_ref: normalize_source_ref(source_ref),
+          error: normalize_optional_boolean(error, :error)
         )
       end
+
+      def error? = error
 
       private
 
@@ -52,6 +55,12 @@ module Agent
         return value if [true, false].include?(value)
 
         raise TypeError, "injected must be true or false"
+      end
+
+      def normalize_optional_boolean(value, name)
+        return value if value.nil? || [true, false].include?(value)
+
+        raise TypeError, "#{name} must be true, false, or nil"
       end
 
       def normalize_source_ref(value)
@@ -149,6 +158,7 @@ module Agent
               text: part.text,
               name: part.name,
               call_id: part.call_id,
+              error: part.respond_to?(:error?) ? part.error? : nil,
               injected: injected_part?(session.agent, message, part),
               source_ref: SourceRef.new(
                 session_uid: session.uid,

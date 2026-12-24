@@ -43,13 +43,15 @@ module Agent
       def call(transcript)
         tool_activity = []
         files = {}
+        results_by_call_id = tool_results_by_call_id(transcript)
 
         transcript.entries.each do |entry|
           entry.parts.each do |part|
             next unless part.type == :tool_use
 
             parsed_input = parse_input(part.text)
-            tool_activity << build_tool_item(part, parsed_input)
+            result_part = part.call_id && results_by_call_id.delete(part.call_id)
+            tool_activity << build_tool_item(part, parsed_input, result_part)
 
             extract_paths(part.text, parsed_input).each do |path|
               add_item(files, kind: :file, path: path, action: action_for(part.name), source_ref: part.source_ref)
@@ -64,18 +66,28 @@ module Agent
 
       private
 
-      def build_tool_item(part, parsed_input)
+      def tool_results_by_call_id(transcript)
+        transcript.entries.each_with_object({}) do |entry, results|
+          entry.parts.each do |part|
+            next unless part.type == :tool_result && part.call_id
+
+            results[part.call_id] = part
+          end
+        end
+      end
+
+      def build_tool_item(part, parsed_input, result_part)
         Item.new(
           kind: :tool,
           label: part.name || "(unknown)",
           evidence: :observed,
-          source_refs: [part.source_ref],
-          attributes: tool_attributes(part.call_id, parsed_input)
+          attributes: tool_attributes(part.call_id, parsed_input, result_part),
+          source_refs: [part.source_ref, result_part&.source_ref].compact
         )
       end
 
-      def tool_attributes(call_id, parsed_input)
-        attributes = { call_id: call_id }
+      def tool_attributes(call_id, parsed_input, result_part)
+        attributes = { call_id: call_id, outcome: ToolCall.outcome_for(result_part) }
         return attributes unless parsed_input.is_a?(Hash)
 
         attributes[:input_keys] = parsed_input.keys.map { |key| String.new(key.to_s).freeze }.sort.freeze

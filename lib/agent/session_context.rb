@@ -15,6 +15,18 @@ module Agent
     private_constant :LOADER
 
     class << self
+      def open(target, agent: nil, env: ENV, catalog: Agent::Sessions)
+        session = case target
+                  when :current then current(agent:, env:, catalog:)
+                  when Agent::Sessions::Session
+                    raise ArgumentError, "agent is only used for lookup" if agent
+
+                    target
+                  else resolve(target, agent:, env:, catalog:)
+                  end
+        Context.new(session, env:, catalog:)
+      end
+
       def resolve(identifier, agent: nil, env: ENV, catalog: Agent::Sessions)
         SessionResolver.new(catalog:, env: env).resolve(identifier, agent: agent)
       end

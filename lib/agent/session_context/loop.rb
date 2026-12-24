@@ -13,6 +13,9 @@ module Agent
     # the order is deterministic regardless of what the reader happened to
     # find.
     Loop = Data.define(:session, :round_trips, :tool_calls, :speakers, :ending, :recorded, :warnings) do
+      def failed_calls = tool_calls.select(&:failed?)
+      def unanswered_calls = tool_calls.reject(&:answered?)
+
       # The exact sentence for each ending, so the Loop and whatever renders
       # it say the same words.
       ENDINGS = {
@@ -98,7 +101,8 @@ module Agent
               ToolCall.new(name: part.name.to_s, call_id: part.call_id,
                            input_bytes: part.text.to_s.bytesize,
                            result_bytes: answer && answer.text.to_s.bytesize,
-                           asked_in: trip.index, answered_in: index)
+                           asked_in: trip.index, answered_in: index,
+                           outcome: ToolCall.outcome_for(answer))
             end
           end
 

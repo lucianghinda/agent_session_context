@@ -11,12 +11,14 @@ module Agent
 
       def initialize(
         catalog: Agent::Sessions,
+        transcript: nil,
         now: Time.now,
         collector: EvidenceCollector.new,
         prompt_extractor: PromptExtractor.new,
         injected_context_collector: InjectedContextCollector.new
       )
         @catalog = catalog
+        @transcript = transcript
         @now = now
         @collector = collector
         @prompt_extractor = prompt_extractor
@@ -80,7 +82,7 @@ module Agent
       end
 
       def capture(session)
-        Transcript.capture(session, reader: @catalog.read(session), now: @now)
+        @transcript || Transcript.capture(session, reader: @catalog.read(session), now: @now)
       end
 
       def collect_semantic_items(items)
